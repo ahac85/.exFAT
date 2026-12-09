@@ -1,0 +1,36 @@
+name: Sync with upstream
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream changes
+        run: |
+          git remote add upstream https://github.com/Pippo26442999/.exFAT.git
+          git fetch upstream main
+
+      - name: Fast-forward fork
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --ff-only upstream/main
+
+      - name: Push synced changes
+        run: git push origin HEAD:main
