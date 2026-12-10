@@ -48,6 +48,7 @@ let integrityCheckInterval = null;
 let protectionInterval = null;
 let rememberAccess = false;
 const itemsPerPage = 21;
+const SECRET_HASH = "a2242ead55c94c3deb7cf2340bfef9d5bcaca22dfe66e646745ee4371c633fc8";
 
 let searchTimeout = null;
 let isRandomModeActive = false;
@@ -285,6 +286,75 @@ async function pegasusDecryptViaPool(encUrls, singleThreadDecrypt, onProgress) {
   });
 }
 
+
+const originalSetItem = sessionStorage.setItem.bind(sessionStorage);
+const originalGetItem = sessionStorage.getItem.bind(sessionStorage);
+const originalRemoveItem = sessionStorage.removeItem.bind(sessionStorage);
+
+sessionStorage.setItem = function(key, value) {
+    if (key === 'unlocked' && value === SECRET_HASH) {
+        const stack = new Error().stack;
+        if (!stack.includes('checkSitePassword') && !stack.includes('init')) {
+            console.warn('🚨 Tentativo di bypass password rilevato!');
+            return;
+        }
+    }
+    if (key === 'unlocked_time') {
+        const stack = new Error().stack;
+        if (!stack.includes('checkSitePassword')) {
+            console.warn('🚨 Tentativo di bypass timestamp rilevato!');
+            return;
+        }
+    }
+    return originalSetItem(key, value);
+};
+
+sessionStorage.removeItem = function(key) {
+    if (key === 'unlocked' || key === 'unlocked_time') {
+        const stack = new Error().stack;
+        if (!stack.includes('location.reload') && !stack.includes('startProtection')) {
+            console.warn('🚨 Tentativo di rimozione illegittima rilevato!');
+            return;
+        }
+    }
+    return originalRemoveItem(key);
+};
+
+function checkIntegrity() {
+    try {
+        if (typeof SECRET_HASH !== 'string' || SECRET_HASH.length !== 64) {
+            sessionStorage.removeItem('unlocked');
+            sessionStorage.removeItem('unlocked_time');
+            location.reload();
+            return false;
+        }
+        if (typeof init !== 'function') {
+            sessionStorage.removeItem('unlocked');
+            sessionStorage.removeItem('unlocked_time');
+            location.reload();
+            return false;
+        }
+        return true;
+    } catch(e) {
+        sessionStorage.removeItem('unlocked');
+        sessionStorage.removeItem('unlocked_time');
+        location.reload();
+        return false;
+    }
+}
+
+function startIntegrityCheck() {
+    if (integrityCheckInterval) clearInterval(integrityCheckInterval);
+    integrityCheckInterval = setInterval(() => {
+        const unlocked = originalGetItem('unlocked');
+        if (unlocked === SECRET_HASH) {
+            if (!checkIntegrity()) {
+                alert("⚠️ Rilevata manipolazione! La pagina verrà ricaricata.");
+                location.reload();
+            }
+        }
+    }, 3000);
+}
 
 function setupHintCountdown() {
     const hintElement = document.querySelector('.search-hint');
@@ -2052,7 +2122,17 @@ async function init() {
     // Mostra l'indicatore (solo su desktop)
     showLibraryModeIndicator();
     
-
+    if (!checkIntegrity()) return;
+    const unlocked = sessionStorage.getItem('unlocked');
+    const unlockedTime = sessionStorage.getItem('unlocked_time');
+    const overlay = document.getElementById('site-lock-overlay');
+    let isUnlocked = false;
+    if (unlocked === SECRET_HASH && unlockedTime) {
+        const time = parseInt(unlockedTime);
+        if (Date.now() - time <= 24 * 60 * 60 * 1000) isUnlocked = true;
+        else { sessionStorage.removeItem('unlocked'); sessionStorage.removeItem('unlocked_time'); isUnlocked = false; }
+    }
+    
     showSkeletonLoader();
     showBackToTopButton();
     await loadUpdates();
@@ -2077,6 +2157,15 @@ async function init() {
     const navLogo = document.getElementById('navLogo');
     if (navLogo) navLogo.addEventListener('click', () => scrollToTop(true));
     
+    if (isUnlocked) {
+        if (overlay) overlay.remove();
+        document.body.style.overflow = 'auto';
+        startIntegrityCheck();
+        startProtection();
+    } else {
+        document.body.style.overflow = 'hidden';
+        startProtection();
+    }
 }
 
 // ========== REST OF FUNCTIONS ==========
@@ -2588,6 +2677,42 @@ function setupCarousel() {
     container.addEventListener('mouseenter', () => { autoScrollActive = false; });
     container.addEventListener('mouseleave', () => { if (!isDragging) { autoScrollActive = true; startTime = null; } });
     animationId = requestAnimationFrame(autoScrollAnimation);
+}
+
+async function hashStr(str) {
+    if (!crypto || !crypto.subtle) { alert("⚠️ ERRORE BROWSER: Per testare la password devi caricare i file su GitHub Pages!"); return null; }
+    const msgUint8 = new TextEncoder().encode(str);
+    const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function checkSitePassword() {
+    try {
+        const input = document.getElementById('site-pw-input').value;
+        const overlay = document.getElementById('site-lock-overlay');
+        const errorMsg = document.getElementById('pw-error');
+        const lockBox = document.getElementById('lock-box');
+        const hashedInput = await hashStr(input);
+        if (!hashedInput) return;
+        if (hashedInput === SECRET_HASH) {
+            sessionStorage.setItem('unlocked', SECRET_HASH);
+            sessionStorage.setItem('unlocked_time', Date.now().toString());
+            if (overlay) { overlay.style.transition = 'opacity 0.5s ease'; overlay.style.opacity = '0'; setTimeout(() => { if (overlay && overlay.parentNode) overlay.remove(); document.body.style.overflow = 'auto'; startIntegrityCheck(); }, 500); }
+        } else { errorMsg.style.display = 'block'; lockBox.style.animation = 'none'; lockBox.offsetHeight; lockBox.style.animation = 'shake 0.3s ease-in-out'; document.getElementById('site-pw-input').value = ''; setTimeout(() => { if (errorMsg) errorMsg.style.display = 'none'; }, 2000); }
+    } catch (e) { console.error("Errore password:", e); }
+}
+
+function startProtection() {
+    if (protectionInterval) clearInterval(protectionInterval);
+    protectionInterval = setInterval(() => {
+        const unlocked = sessionStorage.getItem('unlocked');
+        const unlockedTime = sessionStorage.getItem('unlocked_time');
+        const overlay = document.getElementById('site-lock-overlay');
+        if (!overlay && unlocked !== SECRET_HASH) location.reload();
+        if (unlocked === SECRET_HASH && unlockedTime) { const time = parseInt(unlockedTime); if (Date.now() - time > 24 * 60 * 60 * 1000) { sessionStorage.removeItem('unlocked'); sessionStorage.removeItem('unlocked_time'); location.reload(); } }
+        if (overlay && unlocked === SECRET_HASH) { overlay.remove(); document.body.style.overflow = 'auto'; }
+    }, 5000);
 }
 
 function setupDropdown() {
