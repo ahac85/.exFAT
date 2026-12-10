@@ -26,11 +26,11 @@ jobs:
           git remote add upstream https://github.com/Pippo26442999/.exFAT.git
           git fetch upstream main
 
-      - name: Fast-forward fork
+      - name: Merge upstream changes
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git merge --ff-only upstream/main
+          git merge --no-edit upstream/main
 
       - name: Push synced changes
         run: git push origin HEAD:main
